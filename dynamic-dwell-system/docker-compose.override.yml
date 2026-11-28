@@ -1,0 +1,20 @@
+services:
+  web-ops-crm:
+    build:
+      context: ./web-ops-crm
+      dockerfile: Dockerfile
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000
+      VITE_OPS_API_KEY: ${OPS_API_KEY:-local-ops-secret-change-before-use}
+      VITE_CAB_API_KEY: ${CAB_API_KEY:-local-cab-secret-change-before-use}
+      VITE_CRM_API_KEY: ${CRM_API_KEY:-local-crm-secret-change-before-use}
+      VITE_STATION_MASTER_API_KEY: ${STATION_MASTER_API_KEY:-local-station-master-secret-change-before-use}
+      VITE_GUARD_API_KEY: ${GUARD_API_KEY:-local-guard-secret-change-before-use}
+      VITE_STATION_CODE: TST
+      VITE_TRAIN_NO: TEST12951
+    ports:
+      - "5173:5173"
+    depends_on:
+      backend:
+        condition: service_started
+    restart: unless-stopped

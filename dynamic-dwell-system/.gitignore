@@ -5,3 +5,12 @@ __pycache__/
 venv/
 .env
 *.db
+# Node.js
+node_modules/
+
+# Expo
+.expo/
+
+# Build files
+dist/
+npm-debug.log*
