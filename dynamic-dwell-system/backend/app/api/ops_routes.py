@@ -42,7 +42,6 @@ from backend.app.models.db_models import (
 )
 from backend.app.websocket_manager import websocket_manager
 from backend.app.timeutils import as_utc
-from backend.app.timeutils import as_utc
 
 router = APIRouter(prefix="/api/ops", tags=["operations"], dependencies=[Depends(require_ops_api_key)])
 
@@ -87,6 +86,29 @@ def _write_public_snapshot(cache: Redis, train_no: str, snapshot: dict) -> None:
         json.dumps(snapshot, separators=(",", ":")),
         ex=int(os.getenv("PUBLIC_CACHE_TTL_SEC", "1800")),
     )
+
+
+def _load_buffered_passenger_pings(cache: Redis, train_no: str) -> list[PassengerAppPing]:
+    """Read recent anonymous pings collected by the public mobile endpoint.
+
+    Invalid buffered records are discarded independently. Passenger reports
+    remain advisory inputs and are filtered again by the fusion algorithm.
+    """
+
+    try:
+        raw_pings = cache.lrange(f"telemetry:train:{train_no}:pings", 0, 99)
+    except RedisError as exc:
+        raise HTTPException(status_code=503, detail="Passenger telemetry buffer is unavailable") from exc
+
+    parsed: list[PassengerAppPing] = []
+    for raw in raw_pings:
+        try:
+            value = json.loads(raw)
+            parsed.append(PassengerAppPing.model_validate(value))
+        except (json.JSONDecodeError, TypeError, ValueError):
+            # One malformed anonymous report must not block an official feed.
+            continue
+    return parsed
 
 
 def _load_schedule(db: Session, train_no: str, station_code: str) -> Schedule | None:
@@ -134,9 +156,27 @@ def trigger_dwell_calculation(
     official_feed = request.official_feed.model_copy(
         update={"scheduled_arrival": as_utc(schedule.scheduled_arrival)}
     )
+    # Merge explicitly supplied observations with the short-lived buffer filled
+    # by mobile-public-app POST /api/public/telemetry/ping. De-duplicate by
+    # timestamp and coordinates so a caller cannot double-count the same ping.
+    buffered_pings = _load_buffered_passenger_pings(cache, train_no)
+    combined_pings: list[PassengerAppPing] = []
+    seen_pings: set[tuple[str | None, str, float, float]] = set()
+    for ping in [*buffered_pings, *request.onboard_app_pings]:
+        parsed_ping = ping if isinstance(ping, PassengerAppPing) else PassengerAppPing.model_validate(ping)
+        key = (
+            parsed_ping.train_no,
+            parsed_ping.timestamp.isoformat(),
+            round(parsed_ping.lat, 6),
+            round(parsed_ping.lng, 6),
+        )
+        if key not in seen_pings:
+            combined_pings.append(parsed_ping)
+            seen_pings.add(key)
+
     fused = fuse_train_telemetry(
         official_feed,
-        request.onboard_app_pings,
+        combined_pings,
     )
     if fused.next_station_code != station_code:
         raise HTTPException(
@@ -212,7 +252,20 @@ def trigger_dwell_calculation(
         raise HTTPException(status_code=500, detail="Could not persist dwell decision") from exc
 
     offline_cached_at = datetime.now(timezone.utc).isoformat()
-    operational["offline_cached_at"] = offline_cached_at
+    # Enrich the operational payload to match the Station Master and Loco Pilot
+    # WebSocket display contracts. These fields are operational context, not
+    # part of the public Redis snapshot.
+    operational.update({
+        "offline_cached_at": offline_cached_at,
+        "scheduled_arrival": as_utc(schedule.scheduled_arrival).isoformat(),
+        "scheduled_departure": as_utc(schedule.scheduled_departure).isoformat(),
+        "static_dwell_sec": schedule.static_dwell_sec,
+        "current_delay_sec": fused.current_delay_sec,
+        "coach_loads": [load.model_dump(mode="json") for load in request.coach_loads],
+        "station_name": station.name,
+        "platform_no": schedule.platform_no,
+        "predicted_arrival": fused.predicted_arrival.isoformat(),
+    })
     public_snapshot = {
         "public_doors_closing_at": public_payload.public_doors_closing_at.isoformat(),
         "crowd_level": public_payload.crowd_status.value,
@@ -237,6 +290,11 @@ def trigger_dwell_calculation(
         "station_code": station_code,
         "status": decision.status.value,
         "operational_payload": operational,
+        "public_app_payload": public_payload.model_dump(mode="json"),
+        "coach_composition": train.coach_composition,
+        "platform_no": schedule.platform_no,
+        "station_name": station.name,
+        "predicted_arrival": fused.predicted_arrival.isoformat(),
     }
     from_thread.run(websocket_manager.broadcast_ops_and_cab, station_code, train_no, event)
 

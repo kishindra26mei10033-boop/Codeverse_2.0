@@ -37,14 +37,14 @@ services:
       SEED_DEMO_DATA: "true"
       DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/dynamic_dwell
       REDIS_URL: redis://redis:6379/0
-      OPS_API_KEY: local-ops-secret-change-before-use
-      CAB_API_KEY: local-cab-secret-change-before-use
-      CRM_API_KEY: local-crm-secret-change-before-use
-      STATION_MASTER_API_KEY: local-station-master-secret-change-before-use
-      GUARD_API_KEY: local-guard-secret-change-before-use
+      OPS_API_KEY: ${OPS_API_KEY:-local-ops-secret-change-before-use}
+      CAB_API_KEY: ${CAB_API_KEY:-local-cab-secret-change-before-use}
+      CRM_API_KEY: ${CRM_API_KEY:-local-crm-secret-change-before-use}
+      STATION_MASTER_API_KEY: ${STATION_MASTER_API_KEY:-local-station-master-secret-change-before-use}
+      GUARD_API_KEY: ${GUARD_API_KEY:-local-guard-secret-change-before-use}
       PUBLIC_CACHE_TTL_SEC: "1800"
       MAX_AUTO_EXTENSION_SEC: "120"
-      CORS_ALLOW_ORIGINS: http://localhost:5173
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:5173}
     ports:
       - "8000:8000"
     depends_on:
