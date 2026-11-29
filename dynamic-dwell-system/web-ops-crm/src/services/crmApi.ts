@@ -115,9 +115,12 @@ export const MOCK_INCIDENTS: IncidentRecord[] = [
 ];
 
 const API_TIMEOUT_MS = 8_000;
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
+).trim().replace(/\/+$/, "");
 
-function normalizeBase(baseUrl: string): string {
-  return baseUrl.replace(/\/$/, "");
+function normalizeBase(baseUrl?: string): string {
+  return (baseUrl?.trim() || API_BASE_URL).replace(/\/+$/, "");
 }
 
 export async function crmRequest<T>(

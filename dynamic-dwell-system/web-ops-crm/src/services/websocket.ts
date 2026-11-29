@@ -96,6 +96,10 @@ export interface DwellSocketHandle {
 }
 
 const CACHE_PREFIX = "dynamic-dwell:cached-plan:v1";
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
+).trim().replace(/\/+$/, "");
+
 let testOfflineMode = false;
 const deadZoneListeners = new Set<(enabled: boolean) => void>();
 
@@ -197,14 +201,29 @@ export function subscribeTestOfflineMode(listener: (enabled: boolean) => void): 
   return () => deadZoneListeners.delete(listener);
 }
 
+function normalizeApiBaseUrl(apiBaseUrl?: string): string {
+  return (apiBaseUrl?.trim() || API_BASE_URL).replace(/\/+$/, "");
+}
+
 function getWebSocketBaseUrl(apiBaseUrl?: string): string {
-  if (apiBaseUrl) {
-    const parsed = new URL(apiBaseUrl, typeof window !== "undefined" ? window.location.href : "http://localhost");
-    parsed.protocol = parsed.protocol === "https:" ? "wss:" : "ws:";
-    return parsed.toString().replace(/\/$/, "");
+  const baseUrl = normalizeApiBaseUrl(apiBaseUrl);
+
+  // Render's HTTPS API must be contacted over WSS from a Vercel HTTPS page.
+  if (/^https:\/\//i.test(baseUrl)) {
+    return baseUrl.replace(/^https:\/\//i, "wss://");
   }
-  if (typeof window === "undefined") return "ws://localhost:8000";
-  return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`;
+  if (/^http:\/\//i.test(baseUrl)) {
+    return baseUrl.replace(/^http:\/\//i, "ws://");
+  }
+
+  // Also accept an explicitly supplied WebSocket URL for custom deployments.
+  if (/^wss?:\/\//i.test(baseUrl)) {
+    return baseUrl;
+  }
+
+  throw new Error(
+    "VITE_API_BASE_URL must be an absolute http:// or https:// URL (or an explicit ws:// or wss:// URL).",
+  );
 }
 
 function makeSocketUrl(options: DwellSocketOptions): string {
@@ -399,7 +418,7 @@ export async function postDepartureConfirmation(args: {
   guardApiKey: string;
   actualDeparture?: string;
 }): Promise<void> {
-  const base = (args.apiBaseUrl || "").replace(/\/$/, "");
+  const base = normalizeApiBaseUrl(args.apiBaseUrl);
   const response = await fetch(
     `${base}/api/ops/depart-confirm/${encodeURIComponent(args.trainNo)}/${encodeURIComponent(args.stationCode)}`,
     {
